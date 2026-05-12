@@ -1,0 +1,1515 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>교수학습평가운영계획 자동 검토 도구</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Malgun Gothic", "맑은 고딕", sans-serif; }
+  .badge-req { background: #fee2e2; color: #b91c1c; }
+  .badge-coh { background: #fef3c7; color: #92400e; }
+  .badge-rev { background: #dbeafe; color: #1e40af; }
+  .res-ok { background: #dcfce7; border-left: 4px solid #16a34a; }
+  .res-est { background: #ecfdf5; border-left: 4px solid #65a30d; }
+  .res-fix { background: #fef9c3; border-left: 4px solid #ca8a04; }
+  .res-no { background: #fee2e2; border-left: 4px solid #dc2626; }
+  .res-na { background: #f3f4f6; border-left: 4px solid #9ca3af; }
+  .code-covered { background: #16a34a; color: white; }
+  .code-missing { background: #fecaca; color: #991b1b; }
+  details > summary { cursor: pointer; user-select: none; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before { content: "▶ "; font-size: 0.7em; color: #6b7280; }
+  details[open] > summary::before { content: "▼ "; }
+  .drop-zone { border: 3px dashed #93c5fd; transition: all 0.2s; }
+  .drop-zone.dragover { border-color: #1e40af; background: #dbeafe; }
+  .report-page { background: white; padding: 24px; margin-bottom: 16px; border: 1px solid #e5e7eb; page-break-after: always; }
+  .report-page:last-child { page-break-after: auto; }
+  .file-card.active { border-color: #1e40af; background: #eff6ff; }
+  @media print { body { background: white; } .no-print { display: none !important; } }
+</style>
+</head>
+<body class="bg-gray-50 text-gray-800">
+
+<header class="bg-white border-b border-gray-200 sticky top-0 z-10 no-print">
+  <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div>
+      <h1 class="text-lg font-bold">교수학습평가운영계획 자동 검토 도구</h1>
+      <div class="text-[10px] text-gray-500">제작 · 인천공항중 교사 김두한</div>
+    </div>
+    <div id="step-indicator" class="text-sm text-gray-600"></div>
+    <div class="flex gap-2">
+      <button onclick="goView('view-upload')" class="px-3 py-1.5 text-sm bg-gray-200 rounded hover:bg-gray-300">처음으로</button>
+      <button onclick="goView('view-tracking')" id="tracking-btn" class="px-3 py-1.5 text-sm bg-yellow-100 text-yellow-700 rounded hover:bg-yellow-200 hidden">📊 누계 추적</button>
+      <button onclick="goView('view-files')" id="files-btn" class="px-3 py-1.5 text-sm bg-blue-100 text-blue-700 rounded hover:bg-blue-200 hidden">📋 파일별 판정</button>
+    </div>
+  </div>
+</header>
+
+<!-- View 1: 업로드 (한 화면 컴팩트) -->
+<div id="view-upload" class="max-w-5xl mx-auto p-4">
+  <div class="bg-white border border-gray-200 rounded-lg p-5">
+    <h2 class="text-xl font-bold mb-1">교수학습평가운영계획 자동 검토</h2>
+    <p class="text-sm text-gray-600 mb-3">PDF를 업로드하면 체크리스트 30개 항목을 자동 판정합니다.</p>
+
+    <div class="grid grid-cols-5 gap-4">
+      <!-- 좌측: 드롭존 + 큐 + 액션 -->
+      <div class="col-span-3">
+        <label class="drop-zone block rounded-lg p-5 cursor-pointer hover:bg-blue-50 text-center" id="drop-zone">
+          <div class="text-2xl mb-1">📄</div>
+          <div class="font-semibold text-blue-700">+ PDF 파일 추가</div>
+          <div class="text-xs text-gray-500 mt-1">여러 파일 선택·드래그 가능</div>
+          <input type="file" accept="application/pdf" multiple class="hidden" onchange="addFiles(event)" id="file-input">
+        </label>
+        <div id="file-queue" class="mt-3 space-y-1.5 max-h-32 overflow-y-auto"></div>
+        <div class="mt-3 flex justify-between items-center">
+          <div class="text-xs text-gray-600" id="queue-info">대기 중인 파일: <strong>0</strong>개</div>
+          <div class="flex gap-2">
+            <button onclick="clearQueue()" id="clear-btn" class="px-3 py-1.5 text-xs bg-gray-200 rounded hover:bg-gray-300 hidden">전체 삭제</button>
+            <button onclick="processAllFiles()" id="process-btn" class="px-4 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed" disabled>자동 검토 시작 →</button>
+          </div>
+        </div>
+        <div id="upload-loading" class="hidden mt-3 text-center">
+          <div class="inline-block animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600"></div>
+          <p class="text-xs text-gray-600 mt-1" id="loading-msg">분석 중...</p>
+        </div>
+      </div>
+
+      <!-- 우측: 안내 -->
+      <div class="col-span-2 space-y-2 text-xs">
+        <div class="bg-red-50 border-l-4 border-red-400 rounded p-2">
+          <div class="font-semibold text-red-800">⚠ 참고용 도구</div>
+          <div class="text-red-700 text-[11px] mt-0.5">자동 판정은 키워드·패턴 추정이며 최종 검토는 교사가 직접 진행해야 합니다.</div>
+        </div>
+        <div class="bg-amber-50 border border-amber-300 rounded p-2">
+          <div class="font-semibold text-amber-900">⚠ PDF 파일 필수</div>
+          <div class="text-amber-800 text-[11px] mt-0.5">HWP는 한글에서 <strong>PDF로 저장</strong> 후 업로드해 주세요.</div>
+        </div>
+        <div class="bg-gray-50 rounded p-2 text-gray-600">
+          <div class="font-semibold text-gray-700 mb-1">자동 판정 분류</div>
+          <div class="space-y-0.5 text-[11px]">
+            <div><span class="inline-block bg-green-100 text-green-700 px-1 py-0.5 rounded text-[10px] mr-1">충족</span>명확 판정 (3개)</div>
+            <div><span class="inline-block bg-emerald-100 text-emerald-700 px-1 py-0.5 rounded text-[10px] mr-1">추정</span>키워드·패턴 (27개)</div>
+            <div><span class="inline-block bg-gray-100 text-gray-500 px-1 py-0.5 rounded text-[10px] mr-1">제외</span>E-3 (의미 분석 필요)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-4 pt-3 border-t-2 border-blue-100 text-center">
+      <div class="text-sm font-bold text-blue-900">제작 · 인천공항중 교사 김두한</div>
+      <div class="text-[10px] text-gray-500">2022 개정 체육과 교육과정 · 초·중등학교 교육과정 총론 기반</div>
+    </div>
+  </div>
+</div>
+
+<!-- View 2: 누계 추적 -->
+<div id="view-tracking" class="max-w-6xl mx-auto p-6 hidden">
+  <div class="flex justify-between items-center mb-4">
+    <div>
+      <h2 class="text-lg font-bold">6학기 누계 51개 성취기준 추적</h2>
+      <p class="text-xs text-gray-500 mt-1">자동 추출된 학기와 수동 입력 학기를 합산해 51개 성취기준이 어디까지 도달했는지 확인합니다.</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="goView('view-upload')" class="px-3 py-2 text-sm bg-gray-200 rounded hover:bg-gray-300">+ 파일 추가</button>
+      <button onclick="goView('view-files')" class="px-4 py-2 text-sm bg-blue-600 text-white rounded hover:bg-blue-700 font-semibold">파일별 판정 결과 →</button>
+    </div>
+  </div>
+
+  <div id="tracking-progress-banner" class="mb-4"></div>
+
+  <div class="bg-white border border-gray-200 rounded-lg p-5 mb-4">
+    <h3 class="text-base font-bold mb-3">학기별 다룬 성취기준 코드</h3>
+    <p class="text-xs text-gray-500 mb-3">파일이 자동 매칭된 학기는 파란 배경(읽기 전용)이며, 그 외 학기는 직접 입력할 수 있습니다.</p>
+    <div class="grid grid-cols-6 gap-2">
+      <div><label class="text-xs font-semibold">1학년 1학기</label><textarea data-cov="1-1" class="cov-input mt-1 w-full text-xs border rounded px-2 py-1 h-20"></textarea></div>
+      <div><label class="text-xs font-semibold">1학년 2학기</label><textarea data-cov="1-2" class="cov-input mt-1 w-full text-xs border rounded px-2 py-1 h-20"></textarea></div>
+      <div><label class="text-xs font-semibold">2학년 1학기</label><textarea data-cov="2-1" class="cov-input mt-1 w-full text-xs border rounded px-2 py-1 h-20"></textarea></div>
+      <div><label class="text-xs font-semibold">2학년 2학기</label><textarea data-cov="2-2" class="cov-input mt-1 w-full text-xs border rounded px-2 py-1 h-20"></textarea></div>
+      <div><label class="text-xs font-semibold">3학년 1학기</label><textarea data-cov="3-1" class="cov-input mt-1 w-full text-xs border rounded px-2 py-1 h-20"></textarea></div>
+      <div><label class="text-xs font-semibold">3학년 2학기</label><textarea data-cov="3-2" class="cov-input mt-1 w-full text-xs border rounded px-2 py-1 h-20"></textarea></div>
+    </div>
+  </div>
+
+  <div class="bg-white border border-gray-200 rounded-lg p-5 mb-4">
+    <h3 class="text-base font-bold mb-3">대·중·소영역별 성취기준 누계</h3>
+    <div id="coverage-grid" class="space-y-3"></div>
+    <div id="missing-summary" class="mt-4"></div>
+  </div>
+</div>
+
+<!-- View 3: 파일별 판정 결과 -->
+<div id="view-files" class="max-w-6xl mx-auto p-6 hidden">
+  <!-- 상단 액션 바 -->
+  <div class="flex justify-between items-center mb-4">
+    <div>
+      <h2 class="text-lg font-bold">파일별 자동 판정 결과</h2>
+      <p class="text-xs text-gray-500 mt-1">파일 카드 또는 표 행을 클릭하면 항목별 상세 결과로 이동합니다.</p>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="goView('view-tracking')" class="px-3 py-2 text-sm bg-gray-200 rounded hover:bg-gray-300">← 누계 추적</button>
+      <button onclick="goView('view-upload')" class="px-3 py-2 text-sm bg-gray-200 rounded hover:bg-gray-300">+ 파일 추가</button>
+      <button onclick="goReportCombined()" class="px-4 py-2 text-sm bg-green-600 text-white rounded hover:bg-green-700 font-semibold">📄 전체 합산 PDF 보고서</button>
+    </div>
+  </div>
+
+  <div class="bg-white border border-gray-200 rounded-lg p-5 mb-4">
+    <h3 class="text-base font-bold mb-3">자동 검토 완료 파일 (<span id="file-count-label">0</span>개)</h3>
+    <div id="file-cards" class="grid grid-cols-2 gap-3"></div>
+  </div>
+
+  <div class="bg-white border-2 border-blue-400 rounded-lg p-5 mb-4">
+    <h3 class="text-base font-bold mb-1">체크리스트 자동 판정 현황</h3>
+    <p class="text-sm text-gray-600 mb-3">총 30개 항목이 어느 분류에 몇 개씩 배정됐는지 표와 막대로 함께 표시합니다.</p>
+    <div id="v4-status-table"></div>
+  </div>
+
+  <div class="bg-white border border-gray-200 rounded-lg p-5 mb-4">
+    <h3 class="text-base font-bold mb-1">검토 대상 체크리스트 (총 30개 항목)</h3>
+    <p class="text-sm text-gray-600 mb-3">2022 개정 체육과 교육과정과 총론을 기반으로 한 체크리스트입니다. E-3 항목(의미 분석 필요)은 자동 판정에서 제외.</p>
+    <div id="checklist-overview" class="grid grid-cols-2 gap-3"></div>
+  </div>
+</div>
+
+<!-- View 3: 자동 검토 결과 -->
+<div id="view-detail" class="max-w-6xl mx-auto p-6 hidden">
+  <div class="bg-white border border-gray-200 rounded-lg p-3 mb-4 flex justify-between items-center">
+    <div class="flex items-center gap-3">
+      <button onclick="goView('view-files')" class="px-3 py-1.5 text-sm bg-gray-200 rounded">← 파일 목록</button>
+      <select id="file-switcher" onchange="switchFile(this.value)" class="text-sm border rounded px-2 py-1"></select>
+    </div>
+    <div class="flex gap-2">
+      <button onclick="document.getElementById('sec-summary').scrollIntoView({behavior:'smooth'})" class="px-3 py-1.5 text-sm bg-green-100 text-green-700 rounded hover:bg-green-200">↓ 결과 요약</button>
+      <button onclick="goReportSingle()" class="px-4 py-2 text-sm bg-green-600 text-white rounded hover:bg-green-700">📄 PDF 보고서 (선택)</button>
+    </div>
+  </div>
+
+  <div class="bg-white border border-gray-200 rounded-lg p-5 mb-4">
+    <h3 class="font-bold mb-3">자동 추출된 양식 정보</h3>
+    <div class="grid grid-cols-6 gap-3 text-sm mb-4">
+      <div class="col-span-2"><label class="text-xs text-gray-500">학교명</label><div data-meta="school" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+      <div><label class="text-xs text-gray-500">학년도</label><div data-meta="schoolYear" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+      <div><label class="text-xs text-gray-500">학기</label><div data-meta="semester" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+      <div><label class="text-xs text-gray-500">학년</label><div data-meta="grade" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+      <div><label class="text-xs text-gray-500">대상 학기</label><div data-meta="targetSemester" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+      <div class="col-span-2"><label class="text-xs text-gray-500">학급</label><div data-meta="classes" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+      <div class="col-span-4"><label class="text-xs text-gray-500">지도교사</label><div data-meta="teachers" class="mt-1 px-2 py-1 bg-gray-50 rounded">-</div></div>
+    </div>
+    <h3 class="font-bold mb-2">자동 추출된 성취기준 코드</h3>
+    <div id="extracted-codes-info" class="text-xs bg-yellow-50 p-2 rounded"></div>
+  </div>
+
+  <div class="grid grid-cols-12 gap-4">
+    <nav class="col-span-2">
+      <div class="sticky top-20 bg-white border border-gray-200 rounded p-2 text-sm">
+        <a href="#sec-A" class="block px-3 py-1.5 rounded hover:bg-gray-100">A. 기본정보</a>
+        <a href="#sec-B" class="block px-3 py-1.5 rounded hover:bg-gray-100">B. 단원·성취기준</a>
+        <a href="#sec-C" class="block px-3 py-1.5 rounded hover:bg-gray-100">C. 반영비율</a>
+        <a href="#sec-D" class="block px-3 py-1.5 rounded hover:bg-gray-100">D. 평가 유의사항</a>
+        <a href="#sec-E" class="block px-3 py-1.5 rounded hover:bg-gray-100">E. 영역별 세부</a>
+        <a href="#sec-F" class="block px-3 py-1.5 rounded hover:bg-gray-100">F. 미평가/결시자</a>
+        <a href="#sec-G" class="block px-3 py-1.5 rounded hover:bg-gray-100">G. 성취수준</a>
+        <a href="#sec-summary" class="block px-3 py-1.5 rounded hover:bg-gray-100 bg-green-50 font-semibold mt-2">▼ 종합 결과</a>
+      </div>
+    </nav>
+    <div class="col-span-10 space-y-4">
+      <div id="sec-A"></div>
+      <div id="sec-B"></div>
+      <div id="sec-C"></div>
+      <div id="sec-D"></div>
+      <div id="sec-E"></div>
+      <div id="sec-F"></div>
+      <div id="sec-G"></div>
+      <div id="sec-summary"></div>
+    </div>
+  </div>
+</div>
+
+<!-- View 4: PDF 보고서 -->
+<div id="view-report" class="max-w-4xl mx-auto p-6 hidden">
+  <div class="bg-white border border-gray-200 rounded-lg p-3 mb-4 flex justify-between items-center no-print">
+    <div class="text-sm">검토 보고서 미리보기 (선택적 PDF 다운로드)</div>
+    <div class="flex gap-2">
+      <button onclick="goView('view-files')" class="px-3 py-1.5 text-sm bg-gray-200 rounded">← 파일 목록</button>
+      <button onclick="downloadPDF()" class="px-4 py-2 text-sm bg-red-600 text-white rounded">📄 PDF 다운로드</button>
+    </div>
+  </div>
+  <div id="report-content"></div>
+</div>
+
+<script>
+//===========================================================
+// 51개 마스터
+//===========================================================
+const MASTER = {
+  '운동': [['9체01-01','체력 증진의 의미를 이해하고 원리를 분석한다.'],['9체01-02','자신의 체력 수준에 맞는 체력 증진 운동을 실천한다.'],['9체01-03','체력 관리의 의미를 이해하고 원리를 분석한다.'],['9체01-04','자신의 체력을 진단하고 적합한 체력 관리 방법을 실천한다.'],['9체01-05','운동 처방의 의미를 이해하고 원리를 분석한다.'],['9체01-06','자신의 신체 조건이나 체력에 맞게 운동 처방 계획을 수립하고 안전하게 실천한다.'],['9체01-07','신체 건강의 의미를 이해하고 신체 건강 활동의 종류와 특성을 분석한다.'],['9체01-08','자신에게 적합한 신체 건강 활동 방법을 실천한다.'],['9체01-09','정신 건강의 의미를 이해하고 정신 건강 활동의 종류와 특성을 분석한다.'],['9체01-10','자신에게 적합한 정신 건강 활동 방법을 실천한다.'],['9체01-11','사회적 건강의 의미를 이해하고 사회적 건강을 위한 활동의 종류와 특성을 분석한다.'],['9체01-12','사회적으로 적합한 건강 활동 방법을 실천한다.'],['9체01-13','체력 운동을 하며 실천 의지와 인내심을 보이고 자기 주도적으로 문제를 해결한다.'],['9체01-14','건강 활동을 자율적으로 실천하며 자신과 공동체에 대한 안전을 추구한다.']],
+  '스포츠': [['9체02-01','동작형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-02','동작형 스포츠의 수행 원리를 적용하여 경기 기능을 수련하고 향상한다.'],['9체02-03','동작형 스포츠의 경기 방법을 이해하고 경기 전략을 상황에 맞게 활용하며 안전하게 경기한다.'],['9체02-04','기록형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-05','기록형 스포츠의 수행 원리를 적용하여 경기 기능을 수련하고 향상한다.'],['9체02-06','기록형 스포츠의 경기 방법을 이해하고 경기 전략을 상황에 맞게 활용하며 안전하게 경기한다.'],['9체02-07','투기형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-08','투기형 스포츠의 수행 원리를 적용하여 경기 기능을 수련하고 향상한다.'],['9체02-09','투기형 스포츠의 경기 방법을 이해하고 경기 전략을 상황에 맞게 활용하며 안전하게 경기한다.'],['9체02-10','영역형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-11','영역형 스포츠의 수행 원리를 적용하여 경기 기능을 수행하고 향상한다.'],['9체02-12','영역형 스포츠의 경기 방법을 이해하고 경기 전략을 활용하며 안전하게 경기한다.'],['9체02-13','필드형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-14','필드형 스포츠의 수행 원리를 적용하여 경기 기능을 수행하고 향상한다.'],['9체02-15','필드형 스포츠의 경기 방법을 이해하고 경기 전략을 활용하며 안전하게 경기한다.'],['9체02-16','네트형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-17','네트형 스포츠의 수행 원리를 적용하여 경기 기능을 수행하고 향상한다.'],['9체02-18','네트형 스포츠의 경기 방법을 이해하고 경기 전략을 활용하며 안전하게 경기한다.'],['9체02-19','생활환경형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-20','생활환경형 스포츠의 수행 원리를 적용하여 기능을 수행하고 향상한다.'],['9체02-21','생활환경형 스포츠의 활동 방법을 이해하고 활동 전략을 활용하며 안전하게 경기한다.'],['9체02-22','자연환경형 스포츠의 역사와 특성을 탐색하고 비교한다.'],['9체02-23','자연환경형 스포츠의 수행 원리를 적용하여 기능을 수행하고 향상한다.'],['9체02-24','자연환경형 스포츠의 활동 방법을 이해하고 활동 전략을 활용하며 안전하게 경기한다.'],['9체02-25','스포츠의 연습과 경기 과정에서 인내심을 발휘하여 적극적으로 도전한다.'],['9체02-26','스포츠의 연습과 경기 과정에서 구성원 간 신뢰·팀 목표 달성·경기 예절·정정당당 참여.'],['9체02-27','스포츠 환경에 대한 친화적 태도와 지속가능한 환경 조성을 위한 공동체 의식을 발휘한다.']],
+  '표현': [['9체03-01','스포츠 표현의 역사와 특성을 탐색하고 비교한다.'],['9체03-02','스포츠 표현의 원리를 적용하여 동작을 심미적으로 표현한다.'],['9체03-03','스포츠 표현의 특성과 원리를 반영한 작품을 창작하고 표현 요소를 고려하여 감상한다.'],['9체03-04','전통 표현의 역사와 특성을 탐색하고 비교한다.'],['9체03-05','전통 표현의 원리를 적용하여 동작을 심미적으로 표현한다.'],['9체03-06','전통 표현의 특성과 원리를 반영한 작품을 창작하고 표현 요소를 고려하여 감상한다.'],['9체03-07','현대 표현의 역사와 특성을 탐색하고 비교한다.'],['9체03-08','현대 표현의 원리를 적용하여 동작을 심미적으로 표현한다.'],['9체03-09','현대 표현의 특성과 원리를 반영한 작품을 창작하고 표현 요소를 고려하여 감상한다.'],['9체03-10','움직임을 표현하고 창작하는 과정에서 독창적·개방적 태도, 작품을 공감하고 비평한다.']]
+};
+const MASTER_CODES = new Set([].concat(...Object.values(MASTER)).map(p => p[0]));
+const CODE_AREA = {};
+Object.entries(MASTER).forEach(([area, codes]) => codes.forEach(([c]) => CODE_AREA[c] = area));
+
+// 대·중·소영역 계층 구조 (정해주 선생님 체크리스트 참조)
+const HIERARCHY = {
+  '운동': {
+    middles: [
+      {name: '체력 운동', subs: [
+        {name: '체력 증진', codes: ['9체01-01', '9체01-02']},
+        {name: '체력 관리', codes: ['9체01-03', '9체01-04']},
+        {name: '운동 처방', codes: ['9체01-05', '9체01-06']}
+      ]},
+      {name: '건강 활동', subs: [
+        {name: '신체 건강 활동', codes: ['9체01-07', '9체01-08']},
+        {name: '정신 건강 활동', codes: ['9체01-09', '9체01-10']},
+        {name: '사회적 건강 활동', codes: ['9체01-11', '9체01-12']}
+      ]}
+    ],
+    common: {name: '공통 가치·태도', codes: ['9체01-13', '9체01-14']}
+  },
+  '스포츠': {
+    middles: [
+      {name: '기술형 스포츠', subs: [
+        {name: '동작형 스포츠', codes: ['9체02-01', '9체02-02', '9체02-03']},
+        {name: '기록형 스포츠', codes: ['9체02-04', '9체02-05', '9체02-06']},
+        {name: '투기형 스포츠', codes: ['9체02-07', '9체02-08', '9체02-09']}
+      ]},
+      {name: '전략형 스포츠', subs: [
+        {name: '영역형 스포츠', codes: ['9체02-10', '9체02-11', '9체02-12']},
+        {name: '필드형 스포츠', codes: ['9체02-13', '9체02-14', '9체02-15']},
+        {name: '네트형 스포츠', codes: ['9체02-16', '9체02-17', '9체02-18']}
+      ]},
+      {name: '생태형 스포츠', subs: [
+        {name: '생활환경형 스포츠', codes: ['9체02-19', '9체02-20', '9체02-21']},
+        {name: '자연환경형 스포츠', codes: ['9체02-22', '9체02-23', '9체02-24']}
+      ]}
+    ],
+    common: {name: '공통 가치·태도', codes: ['9체02-25', '9체02-26', '9체02-27']}
+  },
+  '표현': {
+    // 표현은 중영역 없이 대→소 직접 구조
+    middles: [
+      {name: '표현 유형', subs: [
+        {name: '스포츠 표현', codes: ['9체03-01', '9체03-02', '9체03-03']},
+        {name: '전통 표현', codes: ['9체03-04', '9체03-05', '9체03-06']},
+        {name: '현대 표현', codes: ['9체03-07', '9체03-08', '9체03-09']}
+      ]}
+    ],
+    common: {name: '공통 가치·태도', codes: ['9체03-10']}
+  }
+};
+
+// 코드 → {대, 중, 소} 매핑
+const CODE_HIERARCHY = {};
+Object.entries(HIERARCHY).forEach(([major, info]) => {
+  info.middles.forEach(mid => {
+    mid.subs.forEach(sub => {
+      sub.codes.forEach(c => {
+        CODE_HIERARCHY[c] = {major, middle: mid.name, sub: sub.name};
+      });
+    });
+  });
+  if (info.common) {
+    info.common.codes.forEach(c => {
+      CODE_HIERARCHY[c] = {major, middle: '공통', sub: info.common.name};
+    });
+  }
+});
+
+const ITEMS = {
+  A: [{id:'A-1',title:'학년도·학기·과목·학년·학급·지도교사가 모두 기재되었는가',category:1,source:'양식 상단 표'}],
+  B: [
+    {id:'B-1',title:'단원이 운동·스포츠·표현 영역 중 어느 영역에 속하는지 명확히 표기되었는가',category:2,source:'체육과 41쪽'},
+    {id:'B-2',title:'각 단원의 성취기준 코드가 51개 마스터 목록 중 하나에 정확히 매칭되는가',category:1,source:'체육과 26~37쪽'},
+    {id:'B-3',title:'단원의 평가 요소가 지식·이해/과정·기능/가치·태도를 모두 반영하는가',category:2,source:'체육과 38쪽 + 총론 10쪽'},
+    {id:'B-4',title:'"수업-평가 연계의 주안점"이 [도입]·[수업]·[평가] 흐름으로 위계적 기술',category:2,source:'체육과 42쪽'},
+    {id:'B-5',title:'"비고"에 신체활동 역량 또는 범교과 학습 주제가 명시',category:2,source:'체육과 38쪽 + 총론 15쪽'},
+    {id:'B-6',title:'"시기" 학사 일정이 학기 정상 수업 가능 주차 안',category:2,source:'체육과 41쪽'}
+  ],
+  C: [
+    {id:'C-1',title:'평가 영역별 만점·반영비율 합계가 100점/100%인가',category:1,source:'양식 [2]-1'},
+    {id:'C-2',title:'평가 유형별 비율 합계가 영역별 만점과 일치하는가',category:1,source:'양식 [2]-1'},
+    {id:'C-3',title:'수행평가 시기가 정기시험 준비기간과 겹치지 않고 특정 시기 집중 아닌가',category:2,source:'양식 [2]-2 ③'},
+    {id:'C-4',title:'수행평가가 일제고사 형태나 과제형 평가로 설계되지 않았는가',category:2,source:'양식 [2]-2 ③'}
+  ],
+  D: [
+    {id:'D-1',title:'평가 항목이 학교교육과정의 범위·수준 안에 있는가',category:2,source:'총론 12쪽 + 양식 [2]-2 ①'},
+    {id:'D-2',title:'수행평가가 과정과 결과를 모두 평가하도록 설계',category:2,source:'총론 12쪽 + 양식 [2]-2 ②'},
+    {id:'D-3',title:'논술형 평가가 포함된 경우 채점 기준표가 작성',category:2,source:'양식 [2]-2 ④'},
+    {id:'D-4',title:'모든 성취기준이 정기시험·수행평가·기타 평가 중 하나로 반영',category:1,source:'양식 [2]-2 ⑤'}
+  ],
+  E: [
+    {id:'E-1',title:'[1] 모든 단원이 [2]-3-가/나/다…에 빠짐없이 세부 기준 작성',category:1,source:'양식 [2]-3 + 체육과 44쪽'},
+    {id:'E-2',title:'[1]의 단원별 성취기준 코드가 [2]-3 해당 단원의 "성취기준" 칸에 동일 표기',category:1,source:'양식 [2]-3'},
+    {id:'E-4',title:'핵심 아이디어가 체육과 교육과정 영역 핵심 아이디어와 일치',category:2,source:'체육과 7~9쪽'},
+    {id:'E-5',title:'평가 기준 A·B·C 진술이 단계별로 변별력 있게 차등화',category:2,source:'체육과 45쪽'},
+    {id:'E-6',title:'평가 방법 체크박스가 성취기준·평가 요소에 적합',category:2,source:'체육과 45쪽'},
+    {id:'E-7',title:'모둠 활동·팀 경기 평가 시 자기·동료평가가 함께 활용',category:2,source:'체육과 45쪽'},
+    {id:'E-8',title:'채점 요소·기준·단계가 정량적·관찰 가능한 행동으로 진술',category:2,source:'체육과 45쪽 + 양식 [2]-3'},
+    {id:'E-9',title:'안전 채점 요소가 필요한 단원에 포함',category:2,source:'체육과 43쪽'}
+  ],
+  F: [
+    {id:'F-1',title:'미평가 성취기준의 평가 기준·평가 방법이 명시',category:2,source:'양식 [2]-2 ⑤ + [2]-4'},
+    {id:'F-2',title:'평가 미응시자·학적 변동자 처리 절차가 명시',category:2,source:'양식 [2]-5'},
+    {id:'F-3',title:'평가 결과의 활용 4개 원칙이 모두 진술',category:2,source:'체육과 45~46쪽 + 양식 [2]-6'}
+  ],
+  G: [
+    {id:'G-1',title:'성취기준별 성취수준에 단원 다룬 모든 코드가 빠짐없이 등장',category:1,source:'체육과 44쪽'},
+    {id:'G-2',title:'영역별 성취수준에 3범주가 모두 진술',category:2,source:'체육과 44쪽 + 총론 12쪽'},
+    {id:'G-3',title:'영역별 성취수준 A/B/C가 변별력 있게 차등 진술',category:2,source:'체육과 45쪽'},
+    {id:'G-4',title:'학기단위 성취수준이 행동 수준 진술로 작성',category:2,source:'체육과 45쪽'}
+  ]
+};
+
+//===========================================================
+// 자동 판정 엔진
+//===========================================================
+function runAutoChecks(rawText, fileState) {
+  const tight = rawText.replace(/\s+/g, '');
+  // tightNoDot: 가운뎃점 계열 모든 변형 제거 — "지식·이해" "지식･이해" "지식⋅이해" → "지식이해"
+  const tightNoDot = tight.replace(/[·・･⋅∙⸱ㆍ]/g, '');
+  const compact = rawText.replace(/\s+/g, ' ');
+  const codes = fileState.units.flatMap(u => u.codes || []);
+  const invalid = codes.filter(c => !MASTER_CODES.has(c));
+  const results = {};
+
+  // 헬퍼: 결과 객체
+  const mk = (status, detail, evidence) => ({status, detail, evidence: evidence || ''});
+
+  // A-1: 메타 6개 추출 (cat 1)
+  const metaFields = ['schoolYear', 'semester', 'grade', 'school', 'classes', 'teachers'];
+  const presentCount = metaFields.filter(k => fileState.meta[k]).length;
+  const missingMeta = metaFields.filter(k => !fileState.meta[k]);
+  if (presentCount === 6) results['A-1'] = mk('충족', '6개 메타 필드 모두 추출됨');
+  else if (presentCount >= 4) results['A-1'] = mk('보완', `${6-presentCount}개 누락`, '누락: ' + missingMeta.join(', '));
+  else results['A-1'] = mk('미반영', `${6-presentCount}개 누락`, '누락: ' + missingMeta.join(', '));
+
+  // B-1: 영역 표기 (cat 2)
+  const areaKeywords = ['운동', '스포츠', '표현'];
+  const foundAreas = areaKeywords.filter(a => tight.includes(a));
+  if (foundAreas.length >= 2) results['B-1'] = mk('추정 충족', `발견된 영역 키워드 ${foundAreas.length}/3`, foundAreas.join(', '));
+  else if (foundAreas.length >= 1) results['B-1'] = mk('보완', '일부 영역만 발견', foundAreas.join(', '));
+  else results['B-1'] = mk('미반영', '영역 키워드 미발견');
+
+  // B-2: 코드 매칭 (cat 1)
+  if (codes.length === 0) results['B-2'] = mk('미반영', '코드 미입력');
+  else if (invalid.length === 0) results['B-2'] = mk('충족', `${codes.length}개 코드 모두 51개 마스터 매칭`, '추출 코드: ' + codes.join(', '));
+  else results['B-2'] = mk('미반영', `${invalid.length}개 미매칭`, '미매칭: ' + invalid.join(', '));
+
+  // B-3: 3범주 키워드 (cat 2)
+  const knowledgeWords = ['이해', '분석', '인식', '파악'];
+  const processWords = ['실천', '수행', '시도', '활용', '적용'];
+  const valueWords = ['태도', '의지', '인내', '자율', '협력', '배려', '존중', '책임'];
+  const hasK = knowledgeWords.some(w => tight.includes(w));
+  const hasP = processWords.some(w => tight.includes(w));
+  const hasV = valueWords.some(w => tight.includes(w));
+  const cntB3 = [hasK, hasP, hasV].filter(Boolean).length;
+  if (cntB3 === 3) results['B-3'] = mk('추정 충족', '3범주 키워드 모두 발견', `지식·이해(${hasK?'O':'X'})/과정·기능(${hasP?'O':'X'})/가치·태도(${hasV?'O':'X'})`);
+  else if (cntB3 >= 1) results['B-3'] = mk('보완', `${3-cntB3}개 범주 키워드 미발견`);
+  else results['B-3'] = mk('미반영', '3범주 키워드 모두 미발견');
+
+  // B-4: 도입·수업·평가 흐름 (cat 2)
+  const hasFlow1 = tight.includes('[도입]') && tight.includes('[수업]') && tight.includes('[평가]');
+  const hasFlow2 = tight.includes('도입') && tight.includes('전개') && tight.includes('정리');
+  if (hasFlow1) results['B-4'] = mk('추정 충족', '[도입]·[수업]·[평가] 모두 발견');
+  else if (hasFlow2) results['B-4'] = mk('추정 충족', '도입·전개·정리 패턴 발견');
+  else results['B-4'] = mk('보완', '흐름 키워드 일부만 발견');
+
+  // B-5: 신체활동 역량 + 범교과 (cat 2)
+  const competencies = ['움직임수행', '건강관리', '신체활동문화'];
+  const crossSubjects = ['생활안전', '재난안전', '진로연계', '인성', '민주시민', '인권', '다문화', '통일', '독도', '경제', '금융', '환경', '생태', '디지털리터러시', '응급처치', '사회.정서학습', '성(인지)교육', '폭력예방', '학교폭력', '약물', '감염병'];
+  const foundComp = competencies.filter(c => tight.includes(c));
+  const foundCross = crossSubjects.filter(c => tight.includes(c));
+  if (foundComp.length >= 1 && foundCross.length >= 1) results['B-5'] = mk('추정 충족', `신체활동 역량 ${foundComp.length}종 + 범교과 ${foundCross.length}종 발견`, `역량: ${foundComp.join(', ')} / 범교과: ${foundCross.slice(0,3).join(', ')}…`);
+  else if (foundComp.length >= 1 || foundCross.length >= 1) results['B-5'] = mk('추정 충족', '둘 중 하나만 발견 (양쪽 충족 권장)');
+  else results['B-5'] = mk('미반영', '신체활동 역량·범교과 키워드 미발견');
+
+  // B-6: 시기 패턴 (cat 2)
+  // tight 텍스트에서 "N월N주" 패턴 — 공백 영향 받지 않음
+  const timePattern = /(\d{1,2})월(\d{1,2})주/g;
+  const timeMatches = [...tight.matchAll(timePattern)];
+  if (timeMatches.length >= 3) {
+    const months = timeMatches.map(m => parseInt(m[1]));
+    const sem1 = months.every(m => m >= 3 && m <= 7);
+    const sem2 = months.every(m => m >= 8 && m <= 12);
+    if (sem1 || sem2) results['B-6'] = mk('추정 충족', `${timeMatches.length}개 시기 표기, 학기 범위 내`, `월: ${[...new Set(months)].sort().join(',')}`);
+    else results['B-6'] = mk('보완', '학기 범위 벗어남 추정');
+  } else if (timeMatches.length >= 1) results['B-6'] = mk('보완', '시기 표기 부족');
+  else results['B-6'] = mk('미반영', '시기 표기 미발견');
+
+  // C-1: 만점/반영비율 합계 (cat 1, 표 추출 의존)
+  // 양식의 합계 행에 "100" 숫자가 두 번 이상 나오는 패턴 검사
+  const sumRowPattern = /합\s*계\s*[^가-힣]*?(\d{2,3})[^가-힣]*?(\d{2,3})?/;
+  const sumMatch = compact.match(sumRowPattern);
+  if (sumMatch) {
+    const v1 = parseInt(sumMatch[1]);
+    const v2 = sumMatch[2] ? parseInt(sumMatch[2]) : null;
+    if (v1 === 100) results['C-1'] = mk('추정 충족', `합계 행에 100 발견${v2===100?' (두 칸 모두)':''}`, sumMatch[0].substring(0, 50));
+    else results['C-1'] = mk('보완', `합계 행 숫자 검출: ${v1}${v2?', '+v2:''}`);
+  } else {
+    if (tight.includes('합계100')) results['C-1'] = mk('추정 충족', '합계 100 발견');
+    else results['C-1'] = mk('보완', '합계 검출 실패 (수동 확인 권장)');
+  }
+
+  // C-2: 행 합산 = 만점 (자동 추출 어려움)
+  results['C-2'] = mk('추정 충족', '행 합산은 PDF 표 구조상 자동 검증 어려움. 수동 확인 권장');
+
+  // C-3: 수행평가 시기 분산 (cat 2)
+  if (timeMatches.length >= 3) {
+    const uniqueMonths = new Set(timeMatches.map(m => parseInt(m[1])));
+    if (uniqueMonths.size >= 3) results['C-3'] = mk('추정 충족', `평가 시기가 ${uniqueMonths.size}개월에 분산`);
+    else results['C-3'] = mk('보완', '특정 시기 집중 가능성');
+  } else results['C-3'] = mk('보완', '시기 데이터 부족');
+
+  // C-4: 일제고사·과제형 부재 (cat 2)
+  // 양식 [2]-2 ③번 본문에 "일제고사의 형태나 과제형 평가로 실시하지 않으며"가 있어
+  // 키워드 자체는 발견되지만, 부정문이면 충족. 부정 문맥 검사.
+  const badKeywords = ['일제고사', '과제제출', '과제형평가'];
+  const foundBad = badKeywords.filter(k => tight.includes(k));
+  if (foundBad.length === 0) results['C-4'] = mk('추정 충족', '일제고사·과제형 키워드 부재');
+  else {
+    // 부정 문맥 확인: "않으며", "않는다", "지양", "하지 않" 등이 키워드 근처에 있는지
+    const negativeContext = foundBad.some(kw => {
+      const idx = tight.indexOf(kw);
+      if (idx < 0) return false;
+      const window = tight.substring(idx, idx + kw.length + 30);
+      return /않으며|않는다|않으|지양|금지/.test(window);
+    });
+    if (negativeContext) results['C-4'] = mk('추정 충족', '키워드는 발견되었으나 부정 문맥(예: "실시하지 않으며")으로 사용됨');
+    else results['C-4'] = mk('미반영', '부적절 평가 형태 발견', foundBad.join(', '));
+  }
+
+  // D-1: 범위 일탈 (cat 2)
+  if (invalid.length === 0 && codes.length > 0) results['D-1'] = mk('추정 충족', '단원 코드가 모두 정상 범위');
+  else if (codes.length === 0) results['D-1'] = mk('보완', '코드 없음');
+  else results['D-1'] = mk('미반영', '일부 코드 마스터 범위 외');
+
+  // D-2: 과정+결과 평가 (cat 2)
+  const procEval = ['과정평가', '과정과결과', '결과뿐만아니라', '학습과정'];
+  const found_d2 = procEval.filter(k => tight.includes(k));
+  if (found_d2.length >= 1) results['D-2'] = mk('추정 충족', '과정평가 언급 발견', found_d2.join(', '));
+  else results['D-2'] = mk('보완', '과정평가 키워드 미발견');
+
+  // D-3: 논술형 + 채점 기준표 (cat 2)
+  const hasNonsul = tight.includes('논술형');
+  const hasGrading = tight.includes('채점기준') || tight.includes('채점요소');
+  if (hasNonsul && hasGrading) results['D-3'] = mk('추정 충족', '논술형 + 채점 기준 표 존재');
+  else if (!hasNonsul) results['D-3'] = mk('N.A.', '논술형 평가 없음');
+  else results['D-3'] = mk('보완', '논술형은 있으나 채점 기준 미확인');
+
+  // D-4: 모든 코드 평가 매핑 (cat 1)
+  const principle5 = tight.includes('모든성취기준은정기시험') || tight.includes('정기시험또는수행평가로평가');
+  const hasNonEval = tight.includes('평가하지않는성취기준');
+  if (principle5 && hasNonEval) results['D-4'] = mk('충족', '양식 [2]-2 ⑤ + [2]-4 미평가 항목 명시');
+  else if (principle5) results['D-4'] = mk('추정 충족', '평가 원칙 명시 (미평가 항목 확인 권장)');
+  else results['D-4'] = mk('보완', '평가 원칙 미명시 가능성');
+
+  // E-1: [1] 단원 ↔ [2]-3 세부 기준 수 (cat 1, 표 의존)
+  const sectionHeaders = (tight.match(/[가나다라마]\.[가-힣]/g) || []).length;
+  const unitCount = fileState.units.length;
+  if (sectionHeaders >= unitCount && unitCount > 0) results['E-1'] = mk('추정 충족', `${unitCount}개 단원, ${sectionHeaders}개 세부 기준 헤더 발견`);
+  else if (unitCount === 0) results['E-1'] = mk('미반영', '단원 없음');
+  else results['E-1'] = mk('보완', `세부 기준 헤더 ${sectionHeaders}개, 단원 ${unitCount}개`);
+
+  // E-2: 코드 양 섹션 등장 (cat 1)
+  if (codes.length > 0) {
+    const codeCountMap = {};
+    codes.forEach(c => {
+      const re = new RegExp(c.replace('-', '-'), 'g');
+      codeCountMap[c] = (tight.match(re) || []).length;
+    });
+    const allTwice = codes.every(c => codeCountMap[c] >= 2);
+    if (allTwice) results['E-2'] = mk('추정 충족', '모든 코드가 PDF 내 2회 이상 등장');
+    else results['E-2'] = mk('보완', `일부 코드 등장 부족: ${Object.entries(codeCountMap).filter(([_,v])=>v<2).map(([c,v])=>`${c}(${v})`).join(', ')}`);
+  } else results['E-2'] = mk('미반영', '코드 없음');
+
+  // E-4: 핵심 아이디어 일치 (cat 2)
+  const masterIdeasKeys = ['체력과건강을관리', '체력은건강의기초', '제도화된규범', '환경과상호작용', '신체움직임에생각과감정', '기본움직임에표현원리'];
+  const matchedIdeas = masterIdeasKeys.filter(idea => tight.includes(idea));
+  if (matchedIdeas.length >= 2) results['E-4'] = mk('추정 충족', `${matchedIdeas.length}개 마스터 핵심 아이디어 문장 매칭`);
+  else if (matchedIdeas.length >= 1) results['E-4'] = mk('보완', '일부 마스터 핵심 아이디어만 매칭');
+  else results['E-4'] = mk('보완', '마스터 핵심 아이디어 매칭 없음');
+
+  // E-5: A·B·C 변별 표현 (cat 2)
+  const wordsA = ['자기주도적', '구체적', '명확히', '능동적', '다양하게'];
+  const wordsB = ['대략적', '일부', '비교적'];
+  const wordsC = ['부분적', '제시할수', '간단한', '따라표현'];
+  const hasA = wordsA.some(w => tight.includes(w));
+  const hasB = wordsB.some(w => tight.includes(w));
+  const hasC = wordsC.some(w => tight.includes(w));
+  const cntE5 = [hasA, hasB, hasC].filter(Boolean).length;
+  if (cntE5 === 3) results['E-5'] = mk('추정 충족', 'A·B·C 차등 표현 모두 발견');
+  else if (cntE5 >= 1) results['E-5'] = mk('보완', `${cntE5}/3 단계 표현 발견`);
+  else results['E-5'] = mk('미반영', '차등 표현 미발견');
+
+  // E-6: 평가 방법 체크박스 (cat 2)
+  const checkmarks = (rawText.match(/[☑þ✓✔]/g) || []).length;
+  if (checkmarks >= 3) results['E-6'] = mk('추정 충족', `${checkmarks}개 체크박스 표시`);
+  else if (checkmarks >= 1) results['E-6'] = mk('보완', `${checkmarks}개만 발견`);
+  else results['E-6'] = mk('미반영', '체크박스 표시 미발견 (양식 변환 시 손실 가능)');
+
+  // E-7: 모둠·팀 + 자기·동료평가 (cat 2)
+  const teamK = ['모둠', '팀', '협동', '협력'];
+  const peerK = ['자기평가', '동료평가'];
+  const hasTeam = teamK.some(k => tight.includes(k));
+  const hasPeer = peerK.some(k => tight.includes(k));
+  if (hasTeam && hasPeer) results['E-7'] = mk('추정 충족', '모둠·팀 활동 + 자기·동료평가 키워드 발견');
+  else if (!hasTeam) results['E-7'] = mk('N.A.', '모둠·팀 활동 키워드 없음');
+  else results['E-7'] = mk('보완', '모둠 있으나 자기·동료평가 미발견');
+
+  // E-8: 정량·관찰 (cat 2)
+  const quantCount = (compact.match(/\d+\s*회|\d+\s*분|\d+\s*초|\d+\s*m\b|\d+\s*미터|이상|이하|미만|이내/g) || []).length;
+  const obsVerbs = ['수행한다', '완수한다', '실시한다', '실천한다', '유지한다', '도달한다', '지킨다', '표현한다', '경기한다'];
+  const obsCount = obsVerbs.filter(v => tight.includes(v)).length;
+  if (quantCount >= 3 && obsCount >= 3) results['E-8'] = mk('추정 충족', `정량 ${quantCount}개 + 관찰 동사 ${obsCount}개`);
+  else if (quantCount >= 1 || obsCount >= 1) results['E-8'] = mk('보완', `정량 ${quantCount}개, 관찰 ${obsCount}개`);
+  else results['E-8'] = mk('미반영', '정량·관찰 표현 미발견');
+
+  // E-9: 안전 채점 (cat 2)
+  const safetyK = ['안전장비', '준비운동', '예의', '질서', '안전수칙'];
+  const safetyFound = safetyK.filter(k => tight.includes(k));
+  if (safetyFound.length >= 2) results['E-9'] = mk('추정 충족', `안전 키워드 ${safetyFound.length}개`, safetyFound.join(', '));
+  else if (safetyFound.length >= 1) results['E-9'] = mk('보완', '안전 키워드 일부만');
+  else results['E-9'] = mk('미반영', '안전 키워드 미발견');
+
+  // F-1: 미평가 성취기준 (cat 2)
+  if (tight.includes('해당사항없음')) results['F-1'] = mk('추정 충족', '미평가 성취기준 없음 명시');
+  else if (tight.includes('평가하지않는성취기준') || tight.includes('미평가성취기준')) {
+    // 평가 기준/방법 채워졌는지 (간단 검사: A/B/C/D/E 단계 진술 존재 여부)
+    if (tight.includes('서술논술') || tight.includes('구술발표')) results['F-1'] = mk('추정 충족', '미평가 성취기준 + 평가 방법 명시');
+    else results['F-1'] = mk('보완', '미평가 성취기준 있으나 평가 방법 미확인');
+  } else results['F-1'] = mk('보완', '[2]-4 항목 미확인');
+
+  // F-2: 결시자 처리 (cat 2)
+  const resignK = ['결시자', '미응시', '학적변동', '학업성적관리시행지침', '학업관리규정'];
+  const resignFound = resignK.filter(k => tight.includes(k));
+  if (resignFound.length >= 2) results['F-2'] = mk('추정 충족', `결시자 처리 키워드 ${resignFound.length}개`, resignFound.join(', '));
+  else if (resignFound.length >= 1) results['F-2'] = mk('보완', '결시자 처리 일부 언급');
+  else results['F-2'] = mk('미반영', '결시자 처리 미언급');
+
+  // F-3: 평가 결과 활용 4원칙 (cat 2)
+  const p1 = ['성취수준', '역량', '개인차'].filter(k => tight.includes(k)).length >= 2;
+  const p2 = ['교수·학습', '평가방법', '평가도구', '개선'].filter(k => tight.includes(k)).length >= 2;
+  const p3 = ['누적', '성장', '발달', '피드백'].filter(k => tight.includes(k)).length >= 2;
+  const p4 = ['학생', '학부모', '세부능력', '상세히'].filter(k => tight.includes(k)).length >= 2;
+  const cntF3 = [p1, p2, p3, p4].filter(Boolean).length;
+  if (cntF3 === 4) results['F-3'] = mk('추정 충족', '4개 원칙 키워드 모두 발견');
+  else if (cntF3 >= 2) results['F-3'] = mk('보완', `${cntF3}/4 원칙 키워드 발견`);
+  else results['F-3'] = mk('미반영', '4개 원칙 키워드 부족');
+
+  // G-1: [1] 코드 ↔ [3]-1 (cat 1)
+  if (codes.length > 0) {
+    const cm = {};
+    codes.forEach(c => { cm[c] = (tight.match(new RegExp(c, 'g')) || []).length; });
+    const allTriple = codes.every(c => cm[c] >= 3);
+    const allDouble = codes.every(c => cm[c] >= 2);
+    if (allTriple) results['G-1'] = mk('추정 충족', '모든 코드가 PDF 내 3회 이상 등장 ([1]+[2]-3+[3]-1 추정)');
+    else if (allDouble) results['G-1'] = mk('보완', '코드가 2회 등장 ([3]-1 누락 가능성)');
+    else results['G-1'] = mk('미반영', '일부 코드 등장 횟수 부족');
+  } else results['G-1'] = mk('미반영', '코드 없음');
+
+  // G-2: 영역별 3범주 (cat 2)
+  // 가운뎃점을 제거한 tightNoDot에서 검사 (양식의 "지식·이해" 표기 호환)
+  const threeCatKeys = ['지식이해', '과정기능', '가치태도'];
+  const foundCat = threeCatKeys.filter(c => tightNoDot.includes(c));
+  if (foundCat.length === 3) results['G-2'] = mk('추정 충족', '3범주(지식·이해/과정·기능/가치·태도) 모두 발견');
+  else if (foundCat.length >= 1) results['G-2'] = mk('보완', `${3-foundCat.length}개 범주 미발견`, '발견: ' + foundCat.join(', '));
+  else results['G-2'] = mk('미반영', '3범주 키워드 미발견');
+
+  // G-3: 영역별 A·B·C (E-5와 동일 기법)
+  results['G-3'] = {...results['E-5']};
+  results['G-3'].detail = '(E-5와 동일 판정: ' + results['E-5'].detail + ')';
+
+  // G-4: 행동 동사 (cat 2)
+  const actionVerbs = ['설명할수있다', '수행할수있다', '실천할수있다', '분석할수있다', '표현할수있다', '활용할수있다', '경기할수있다', '창작할수있다', '감상할수있다'];
+  const verbCount = actionVerbs.filter(v => tight.includes(v)).length;
+  if (verbCount >= 5) results['G-4'] = mk('추정 충족', `행동 동사 ${verbCount}개 발견`);
+  else if (verbCount >= 1) results['G-4'] = mk('보완', `행동 동사 ${verbCount}개만 발견`);
+  else results['G-4'] = mk('미반영', '행동 동사 미발견');
+
+  return results;
+}
+
+//===========================================================
+// 상태
+//===========================================================
+const state = {
+  files: [],
+  currentFileId: null,
+  coverage_overrides: {'1-1':'', '1-2':'', '2-1':'', '2-2':'', '3-1':'', '3-2':''},
+  queue: []
+};
+
+function newFileState(fileName) {
+  return {
+    id: 'f' + Date.now() + Math.floor(Math.random()*1000),
+    fileName,
+    processed: false,
+    meta: {schoolYear:'', semester:'1', school:'', grade:'1', classes:'', teachers:'', targetSemester:''},
+    units: [],
+    rawText: '',
+    autoResults: {},
+    extractInfo: {}
+  };
+}
+
+function getCurrentFile() {
+  return state.files.find(f => f.id === state.currentFileId);
+}
+
+//===========================================================
+// View 전환
+//===========================================================
+function goView(id) {
+  ['view-upload','view-tracking','view-files','view-detail','view-report'].forEach(v => {
+    document.getElementById(v).classList.toggle('hidden', v!==id);
+  });
+  const names = {'view-upload':'① 업로드','view-tracking':'② 누계 추적','view-files':'③ 파일별 판정','view-detail':'④ 항목별 상세','view-report':'⑤ PDF 보고서'};
+  document.getElementById('step-indicator').textContent = names[id] || '';
+  document.getElementById('files-btn').classList.toggle('hidden', state.files.length === 0 || id === 'view-files' || id === 'view-upload');
+  document.getElementById('tracking-btn').classList.toggle('hidden', state.files.length === 0 || id === 'view-tracking' || id === 'view-upload');
+  if (id === 'view-tracking') renderTracking();
+  window.scrollTo(0,0);
+}
+
+//===========================================================
+// 파일 큐
+//===========================================================
+['dragover','dragleave','drop'].forEach(ev => {
+  const dz = document.getElementById('drop-zone');
+  dz.addEventListener(ev, e => { e.preventDefault(); e.stopPropagation(); });
+});
+document.getElementById('drop-zone').addEventListener('dragover', e => e.currentTarget.classList.add('dragover'));
+document.getElementById('drop-zone').addEventListener('dragleave', e => e.currentTarget.classList.remove('dragover'));
+document.getElementById('drop-zone').addEventListener('drop', e => {
+  e.currentTarget.classList.remove('dragover');
+  addFilesFromList(e.dataTransfer.files);
+});
+
+function addFiles(ev) { addFilesFromList(ev.target.files); ev.target.value = ''; }
+function addFilesFromList(fileList) {
+  for (const f of fileList) {
+    if (f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')) state.queue.push(f);
+  }
+  renderQueue();
+}
+function removeFromQueue(idx) { state.queue.splice(idx, 1); renderQueue(); }
+function clearQueue() { state.queue = []; renderQueue(); }
+
+function renderQueue() {
+  const wrap = document.getElementById('file-queue');
+  wrap.innerHTML = state.queue.length === 0 ? '' : state.queue.map((f, i) => `
+    <div class="flex items-center justify-between p-2 bg-blue-50 border border-blue-200 rounded text-sm">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="text-blue-600 flex-shrink-0">📄</span>
+        <span class="truncate" title="${f.name}">${f.name}</span>
+        <span class="text-xs text-gray-500 flex-shrink-0">(${(f.size/1024).toFixed(0)} KB)</span>
+      </div>
+      <button onclick="removeFromQueue(${i})" class="text-red-500 text-xs px-2 flex-shrink-0">삭제</button>
+    </div>`).join('');
+  document.getElementById('queue-info').innerHTML = `대기 중인 파일: <strong>${state.queue.length}</strong>개`;
+  document.getElementById('process-btn').disabled = state.queue.length === 0;
+  document.getElementById('process-btn').innerHTML = `자동 검토 시작 → ${state.queue.length>0?`<span class="ml-1 px-1.5 py-0.5 bg-white text-blue-700 rounded text-xs">${state.queue.length}개</span>`:''}`;
+  document.getElementById('clear-btn').classList.toggle('hidden', state.queue.length === 0);
+}
+
+//===========================================================
+// PDF 추출
+//===========================================================
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+async function extractPDFText(file) {
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({data: buf}).promise;
+  let fullText = '';
+  for (let i=1; i<=pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const tc = await page.getTextContent();
+    fullText += tc.items.map(it => it.str || '').join('') + '\n';
+  }
+  return fullText;
+}
+
+function extractMeta(text, fileState) {
+  const tight = text.replace(/\s+/g, '');
+  const compact = text.replace(/\s+/g, ' ');
+
+  const yearMatch = tight.match(/(\d{4})학년도/);
+  const semMatch = tight.match(/(\d)학기/);
+  const gradeMatch = tight.match(/([1-3])학년(?![군동])/);
+  const classMatch = tight.match(/(\d+~\d+반|\d+반)/);
+
+  let schoolName = '';
+  const tdIdx = tight.indexOf('지도교사');
+  if (tdIdx >= 0) {
+    const after = tight.substring(tdIdx + 4, tdIdx + 100);
+    const sm = after.match(/([가-힣]{2,10}중학교)/);
+    if (sm) schoolName = sm[1];
+  }
+  if (!schoolName) {
+    const sm = tight.match(/([가-힣]{2,10}중학교)/);
+    if (sm) schoolName = sm[1];
+  }
+
+  let teachers = '';
+  if (classMatch) {
+    const after = tight.substring(classMatch.index + classMatch[0].length, classMatch.index + classMatch[0].length + 200);
+    const tm = after.match(/([가-힣]{1,3}[○△ㅇ*]{1,3}(?:,[가-힣]{1,3}[○△ㅇ*]{1,3})*)/);
+    if (tm) teachers = tm[1].replace(/,/g, ', ');
+  }
+  if (!teachers) {
+    const tm = tight.match(/([가-힣]{1,3}[○△ㅇ*]{1,3}(?:,[가-힣]{1,3}[○△ㅇ*]{1,3})*)/);
+    if (tm) teachers = tm[1].replace(/,/g, ', ');
+  }
+
+  if (yearMatch) fileState.meta.schoolYear = yearMatch[1];
+  if (semMatch) fileState.meta.semester = semMatch[1];
+  if (gradeMatch) fileState.meta.grade = gradeMatch[1];
+  if (schoolName) fileState.meta.school = schoolName;
+  if (classMatch) fileState.meta.classes = classMatch[1];
+  if (teachers) fileState.meta.teachers = teachers;
+  if (fileState.meta.grade && fileState.meta.semester) {
+    fileState.meta.targetSemester = fileState.meta.grade + '-' + fileState.meta.semester;
+  }
+
+  const codeMatches = tight.match(/9체0[1-3]-\d{1,2}/g) || [];
+  const allCodes = [...new Set(codeMatches.filter(c => MASTER_CODES.has(c)))].sort();
+  const byArea = {운동:[], 스포츠:[], 표현:[]};
+  allCodes.forEach(c => byArea[CODE_AREA[c]].push(c));
+  fileState.units = [];
+  if (byArea['표현'].length) fileState.units.push({name:'(표현 영역)',area:'표현',codes:byArea['표현']});
+  if (byArea['스포츠'].length) fileState.units.push({name:'(스포츠 영역)',area:'스포츠',codes:byArea['스포츠']});
+  if (byArea['운동'].length) fileState.units.push({name:'(운동 영역)',area:'운동',codes:byArea['운동']});
+  fileState.extractInfo = { fileName: fileState.fileName, extractedCodes: allCodes };
+}
+
+async function processAllFiles() {
+  if (state.queue.length === 0) return;
+  document.getElementById('upload-loading').classList.remove('hidden');
+  try {
+    for (let i = 0; i < state.queue.length; i++) {
+      document.getElementById('loading-msg').textContent = `분석 중... (${i+1}/${state.queue.length}) ${state.queue[i].name}`;
+      const f = state.queue[i];
+      const fileState = newFileState(f.name);
+      const text = await extractPDFText(f);
+      fileState.rawText = text;
+      extractMeta(text, fileState);
+      fileState.autoResults = runAutoChecks(text, fileState);
+      fileState.processed = true;
+      state.files.push(fileState);
+    }
+    state.queue = [];
+    renderQueue();
+    if (state.files.length > 0) state.currentFileId = state.files[0].id;
+    renderFilesList();
+    goView('view-tracking');
+  } catch (e) {
+    alert('PDF 분석 실패: ' + e.message);
+  } finally {
+    document.getElementById('upload-loading').classList.add('hidden');
+  }
+}
+
+//===========================================================
+// 결과 상태 통계
+//===========================================================
+function getFileStats(f) {
+  const stats = {'충족':0, '추정 충족':0, '보완':0, '미반영':0, 'N.A.':0};
+  Object.values(f.autoResults).forEach(r => {
+    if (stats[r.status] !== undefined) stats[r.status]++;
+  });
+  return stats;
+}
+
+//===========================================================
+// View 2: 파일 목록
+//===========================================================
+function renderFilesList() {
+  document.getElementById('file-count-label').textContent = state.files.length;
+  const cards = document.getElementById('file-cards');
+  cards.innerHTML = state.files.map((f) => {
+    const codes = (f.extractInfo.extractedCodes || []);
+    const stats = getFileStats(f);
+    return `
+      <div class="file-card border-2 border-gray-200 rounded-lg overflow-hidden hover:border-blue-400 transition-colors">
+        <div class="p-3">
+          <div class="flex justify-between items-start mb-2">
+            <div class="text-xs text-gray-500 truncate" title="${f.fileName}">📄 ${f.fileName}</div>
+            <button onclick="event.stopPropagation(); removeFile('${f.id}')" class="text-xs text-red-500 ml-2">삭제</button>
+          </div>
+          <div class="font-semibold text-sm mb-1">${f.meta.school || '(학교명 미확인)'}</div>
+          <div class="text-xs text-gray-600 mb-2">
+            ${f.meta.schoolYear || '____'}학년도 ${f.meta.semester || '?'}학기 / ${f.meta.grade || '?'}학년 / ${f.meta.classes || '-'}<br>
+            지도교사: ${f.meta.teachers || '-'} · 대상 학기: <strong>${f.meta.targetSemester || '?-?'}</strong>
+          </div>
+          <div class="text-xs bg-blue-50 p-1.5 rounded mb-2">추출 코드 <strong>${codes.length}개</strong>: ${codes.slice(0,4).join(', ')}${codes.length>4?` …`:''}</div>
+          <div class="border-t pt-2">
+            <div class="text-xs font-semibold mb-1">체크리스트 자동 판정 결과 (30개 항목)</div>
+            <div class="flex flex-wrap gap-1 text-xs">
+              <span class="px-1.5 py-0.5 rounded bg-green-100 text-green-800">충족 ${stats['충족']}/3</span>
+              <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">추정 ${stats['추정 충족']}/27</span>
+              <span class="px-1.5 py-0.5 rounded bg-yellow-100 text-yellow-800">보완 ${stats['보완']}</span>
+              <span class="px-1.5 py-0.5 rounded bg-red-100 text-red-800">미반영 ${stats['미반영']}</span>
+              <span class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600">해당없음 ${stats['N.A.']}</span>
+            </div>
+          </div>
+        </div>
+        <button onclick="enterDetail('${f.id}')" class="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors">
+          <span>🔍 항목별 상세 결과 보기</span>
+          <span>→</span>
+        </button>
+      </div>`;
+  }).join('') || '<div class="col-span-2 text-center text-sm text-gray-500 py-8">처리된 파일이 없습니다.</div>';
+
+  renderV4StatusTable();
+  renderChecklistOverview();
+}
+
+function renderV4StatusTable() {
+  const wrap = document.getElementById('v4-status-table');
+  if (state.files.length === 0) { wrap.innerHTML = '<div class="text-sm text-gray-500 py-4 text-center">파일이 없습니다.</div>'; return; }
+  const TOTAL = 30;
+  const stackedBar = (s) => {
+    const segs = [
+      {n: s['충족'], cls: 'bg-green-500'},
+      {n: s['추정 충족'], cls: 'bg-emerald-400'},
+      {n: s['보완'], cls: 'bg-yellow-400'},
+      {n: s['미반영'], cls: 'bg-red-500'},
+      {n: s['N.A.'], cls: 'bg-gray-300'}
+    ];
+    return `
+      <div class="flex h-4 w-full rounded overflow-hidden border border-gray-200">
+        ${segs.filter(x=>x.n>0).map(x => `<div class="${x.cls}" style="width:${x.n/TOTAL*100}%" title="${x.n}개"></div>`).join('')}
+      </div>`;
+  };
+  wrap.innerHTML = `
+    <div class="overflow-x-auto">
+      <table class="w-full text-xs border-collapse">
+        <thead class="bg-gray-100">
+          <tr>
+            <th class="border px-2 py-1 text-left">파일</th>
+            <th class="border px-2 py-1">학년-학기</th>
+            <th class="border px-2 py-1 bg-green-50">충족</th>
+            <th class="border px-2 py-1 bg-emerald-50">추정 충족</th>
+            <th class="border px-2 py-1 bg-yellow-50">보완</th>
+            <th class="border px-2 py-1 bg-red-50">미반영</th>
+            <th class="border px-2 py-1 bg-gray-50">해당없음</th>
+            <th class="border px-2 py-1">분포 (총 ${TOTAL}개)</th>
+            <th class="border px-2 py-1">작업</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${state.files.map(f => {
+            const s = getFileStats(f);
+            const sumCheck = s['충족']+s['추정 충족']+s['보완']+s['미반영']+s['N.A.'];
+            return `<tr class="hover:bg-blue-50 cursor-pointer" onclick="enterDetail('${f.id}')">
+              <td class="border px-2 py-1">${f.meta.school || '-'} <span class="text-gray-500 text-[10px]">${f.fileName.substring(0,20)}${f.fileName.length>20?'…':''}</span></td>
+              <td class="border px-2 py-1 text-center">${f.meta.targetSemester || '-'}</td>
+              <td class="border px-2 py-1 text-center text-green-700 font-semibold">${s['충족']}</td>
+              <td class="border px-2 py-1 text-center text-emerald-700">${s['추정 충족']}</td>
+              <td class="border px-2 py-1 text-center text-yellow-700">${s['보완']}</td>
+              <td class="border px-2 py-1 text-center text-red-700">${s['미반영']}</td>
+              <td class="border px-2 py-1 text-center text-gray-700">${s['N.A.']}</td>
+              <td class="border px-2 py-1 align-middle min-w-[160px]">${stackedBar(s)}</td>
+              <td class="border px-2 py-1 text-center"><span class="text-blue-600 text-xs">상세 →</span></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+      <div class="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-gray-600">
+        <span class="font-semibold">막대 색상:</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 bg-green-500 rounded-sm"></span>충족</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 bg-emerald-400 rounded-sm"></span>추정 충족</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 bg-yellow-400 rounded-sm"></span>보완</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 bg-red-500 rounded-sm"></span>미반영</span>
+        <span class="flex items-center gap-1"><span class="inline-block w-3 h-3 bg-gray-300 rounded-sm"></span>해당없음</span>
+      </div>
+    </div>`;
+}
+
+function renderChecklistOverview() {
+  const wrap = document.getElementById('checklist-overview');
+  if (!wrap) return;
+  const titles = {
+    A: 'A. 양식 기본 정보',
+    B: 'B. 단원·성취기준 편성 ([1])',
+    C: 'C. 평가 방법·반영비율 ([2]-1)',
+    D: 'D. 평가 유의사항 ([2]-2)',
+    E: 'E. 영역별 세부 기준 ([2]-3)',
+    F: 'F. 미평가·결시자·결과 활용 ([2]-4·5·6)',
+    G: 'G. 성취수준 ([3])'
+  };
+  wrap.innerHTML = ['A','B','C','D','E','F','G'].map(k => {
+    const items = ITEMS[k];
+    return `
+      <div class="border border-gray-200 rounded p-3 bg-gray-50">
+        <div class="text-sm font-semibold text-gray-800 mb-2">${titles[k]} <span class="text-xs text-gray-500">(${items.length}개)</span></div>
+        <ul class="text-xs text-gray-700 space-y-1">
+          ${items.map(it => `<li class="flex gap-1.5"><span class="font-mono font-semibold text-gray-500 w-10 flex-shrink-0">${it.id}</span><span>${it.title}</span></li>`).join('')}
+        </ul>
+      </div>`;
+  }).join('');
+}
+
+function getCombinedCoverage() {
+  const sems = ['1-1','1-2','2-1','2-2','3-1','3-2'];
+  const covMap = {};
+  sems.forEach(s => {
+    let codes = [];
+    const f = state.files.find(file => file.meta.targetSemester === s);
+    if (f) codes = (f.units||[]).reduce((acc, u) => acc.concat(u.codes||[]), []);
+    else codes = (state.coverage_overrides[s]||'').split(/[,\s\n]+/).map(x=>x.trim()).filter(Boolean);
+    codes.forEach(c => { if(!covMap[c]) covMap[c]=[]; covMap[c].push(s); });
+  });
+  return covMap;
+}
+
+function renderCombinedCoverage() {
+  const covMap = getCombinedCoverage();
+  const renderCodeChip = (code) => {
+    const covered = covMap[code];
+    const cls = covered ? 'code-covered' : 'code-missing';
+    const tip = covered ? `다룬 학기: ${covered.join(', ')}` : '미도달';
+    const summary = (Object.values(MASTER).flat().find(p => p[0]===code) || ['',''])[1];
+    return `<div class="${cls} rounded px-1.5 py-1 text-center text-xs" title="${tip}&#10;${summary}">${code.replace('9체','')}<br><span class="text-[10px] opacity-80">${covered?covered.join(','):'–'}</span></div>`;
+  };
+
+  // 대영역별 통계
+  const majorStats = {};
+  Object.entries(HIERARCHY).forEach(([major, info]) => {
+    let total = 0, done = 0;
+    info.middles.forEach(mid => mid.subs.forEach(sub => sub.codes.forEach(c => {
+      total++; if (covMap[c]) done++;
+    })));
+    if (info.common) info.common.codes.forEach(c => { total++; if (covMap[c]) done++; });
+    majorStats[major] = {total, done};
+  });
+
+  const html = Object.entries(HIERARCHY).map(([major, info]) => {
+    const st = majorStats[major];
+    const pct = st.total > 0 ? Math.round(st.done/st.total*100) : 0;
+    const middleBlocks = info.middles.map(mid => {
+      // 중영역 통계
+      const midTotal = mid.subs.reduce((a,s)=>a+s.codes.length, 0);
+      const midDone = mid.subs.reduce((a,s)=>a+s.codes.filter(c=>covMap[c]).length, 0);
+      const subBlocks = mid.subs.map(sub => {
+        const subDone = sub.codes.filter(c=>covMap[c]).length;
+        return `
+          <div class="border border-gray-200 rounded p-2 bg-white">
+            <div class="flex justify-between items-center mb-1.5">
+              <span class="text-xs font-medium text-gray-700">${sub.name}</span>
+              <span class="text-[10px] text-gray-500">${subDone}/${sub.codes.length}</span>
+            </div>
+            <div class="grid grid-cols-3 gap-1">${sub.codes.map(renderCodeChip).join('')}</div>
+          </div>`;
+      }).join('');
+      // 표현 영역은 중영역 헤더 생략 가능 (중영역명이 "표현 유형"이면 헤더 숨김)
+      const showMidHeader = mid.name !== '표현 유형';
+      return `
+        <div class="${showMidHeader ? 'border-l-2 border-gray-300 pl-3' : ''} ${showMidHeader ? 'mb-3' : ''}">
+          ${showMidHeader ? `
+            <div class="flex justify-between items-center mb-2">
+              <h4 class="text-sm font-semibold text-gray-700">${mid.name}</h4>
+              <span class="text-xs text-gray-500">${midDone}/${midTotal}</span>
+            </div>` : ''}
+          <div class="grid grid-cols-3 gap-2">${subBlocks}</div>
+        </div>`;
+    }).join('');
+
+    // 공통 가치·태도
+    const commonBlock = info.common ? `
+      <div class="border-l-2 border-amber-300 pl-3 mt-3 pt-2">
+        <div class="flex justify-between items-center mb-2">
+          <h4 class="text-sm font-semibold text-amber-700">${info.common.name}</h4>
+          <span class="text-xs text-gray-500">${info.common.codes.filter(c=>covMap[c]).length}/${info.common.codes.length}</span>
+        </div>
+        <div class="grid grid-cols-${Math.min(info.common.codes.length, 6)} gap-1">${info.common.codes.map(renderCodeChip).join('')}</div>
+      </div>` : '';
+
+    return `
+      <details class="border-2 border-gray-200 rounded-lg overflow-hidden" open>
+        <summary class="bg-gray-100 px-4 py-3 cursor-pointer hover:bg-gray-200">
+          <div class="flex justify-between items-center">
+            <div>
+              <span class="text-base font-bold text-gray-900">${major}</span>
+              <span class="text-xs text-gray-500 ml-2">대영역</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <div class="w-32 bg-white rounded-full h-2 overflow-hidden">
+                <div class="bg-green-500 h-2" style="width:${pct}%"></div>
+              </div>
+              <span class="text-sm font-semibold ${st.done===st.total?'text-green-700':'text-gray-700'}">${st.done}/${st.total}</span>
+            </div>
+          </div>
+        </summary>
+        <div class="p-4 bg-gray-50 space-y-3">
+          ${middleBlocks}
+          ${commonBlock}
+        </div>
+      </details>`;
+  }).join('');
+
+  document.getElementById('coverage-grid').innerHTML = html;
+  const allCovered = new Set(Object.keys(covMap));
+  const missing = [...MASTER_CODES].filter(c => !allCovered.has(c));
+  const sm = document.getElementById('missing-summary');
+  if (allCovered.size === 0) sm.innerHTML = `<div class="bg-gray-50 border border-gray-300 p-3 rounded text-sm">파일을 추가하거나 학기별 코드를 입력하세요.</div>`;
+  else if (missing.length === 0) sm.innerHTML = `<div class="bg-green-50 border border-green-300 p-3 rounded"><strong class="text-green-800">✓ 누락 없음.</strong> 51개 모두 다뤄졌습니다.</div>`;
+  else sm.innerHTML = `<div class="bg-yellow-50 border border-yellow-300 p-3 rounded"><strong class="text-yellow-800">앞으로 다뤄야 할 코드 ${missing.length}개:</strong><div class="mt-2 text-sm">${missing.join(', ')}</div></div>`;
+}
+
+document.addEventListener('input', e => {
+  if (e.target.classList.contains('cov-input')) state.coverage_overrides[e.target.getAttribute('data-cov')] = e.target.value;
+});
+document.addEventListener('change', e => {
+  if (e.target.classList.contains('cov-input')) renderCombinedCoverage();
+});
+
+function removeFile(id) {
+  if (!confirm('이 파일을 삭제합니다.')) return;
+  state.files = state.files.filter(f => f.id !== id);
+  if (state.currentFileId === id) state.currentFileId = state.files[0] ? state.files[0].id : null;
+  renderFilesList();
+  if (state.files.length === 0) goView('view-upload');
+}
+
+function enterDetail(id) { state.currentFileId = id; goView('view-detail'); renderDetail(); }
+
+//===========================================================
+// View 3: 상세 결과
+//===========================================================
+function statusClass(s) {
+  return s === '충족' ? 'res-ok' : s === '추정 충족' ? 'res-est' : s === '보완' ? 'res-fix' : s === '미반영' ? 'res-no' : 'res-na';
+}
+function statusBadge(s) {
+  const cls = s === '충족' ? 'bg-green-100 text-green-800'
+    : s === '추정 충족' ? 'bg-emerald-100 text-emerald-800'
+    : s === '보완' ? 'bg-yellow-100 text-yellow-800'
+    : s === '미반영' ? 'bg-red-100 text-red-800'
+    : 'bg-gray-100 text-gray-700';
+  const label = s === 'N.A.' ? '해당없음' : s;
+  return `<span class="${cls} text-xs px-2 py-0.5 rounded font-semibold">${label}</span>`;
+}
+function categoryBadge(c) {
+  return c === 1 ? '<span class="badge-req text-[10px] px-1.5 py-0.5 rounded">명확 판정</span>'
+    : '<span class="badge-rev text-[10px] px-1.5 py-0.5 rounded">패턴 판정</span>';
+}
+
+function renderItem(it, file) {
+  const r = file.autoResults[it.id] || {status:'-', detail:'-', evidence:''};
+  return `
+    <div class="border border-gray-200 rounded p-3 mb-2 ${statusClass(r.status)}">
+      <div class="flex items-start justify-between gap-3 mb-1">
+        <div class="flex-1">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="font-semibold text-sm">${it.id}</span>
+            ${categoryBadge(it.category)}
+            ${statusBadge(r.status)}
+          </div>
+          <div class="text-sm">${it.title}</div>
+        </div>
+      </div>
+      <div class="text-xs mt-2"><strong>판정 근거:</strong> ${r.detail}</div>
+      ${r.evidence ? `<div class="text-xs text-gray-600 mt-1"><strong>발견 내용:</strong> ${r.evidence}</div>` : ''}
+      <details class="mt-2">
+        <summary class="text-xs text-gray-500">기준 출처</summary>
+        <div class="text-xs text-gray-600 mt-1 pl-3 border-l-2 border-gray-200">${it.source}</div>
+      </details>
+    </div>`;
+}
+
+function renderDetail() {
+  const f = getCurrentFile();
+  if (!f) { goView('view-files'); return; }
+
+  document.getElementById('file-switcher').innerHTML = state.files.map(file => `
+    <option value="${file.id}" ${file.id === state.currentFileId ? 'selected' : ''}>
+      ${file.meta.school||''} ${file.meta.schoolYear||''} ${file.meta.semester||''}학기 ${file.meta.grade||''}학년 (${file.fileName.substring(0,30)}${file.fileName.length>30?'...':''})
+    </option>`).join('');
+
+  document.querySelectorAll('#view-detail [data-meta]').forEach(el => {
+    const k = el.getAttribute('data-meta');
+    if (k === 'semester') el.textContent = (f.meta[k] || '?') + '학기';
+    else if (k === 'grade') el.textContent = (f.meta[k] || '?') + '학년';
+    else el.textContent = f.meta[k] || '-';
+  });
+
+  const codes = (f.extractInfo.extractedCodes || []);
+  document.getElementById('extracted-codes-info').innerHTML = codes.length ?
+    `<strong>${codes.length}개:</strong> ${codes.join(', ')}` : '추출된 코드 없음';
+
+  ['A','B','C','D','E','F','G'].forEach(k => {
+    const titles = {A:'A. 양식 기본 정보', B:'B. 단원·성취기준 편성', C:'C. 평가 방법·반영비율', D:'D. 평가 유의사항', E:'E. 영역별 세부 기준 (E-3 제외)', F:'F. 미평가·결시자·결과 활용', G:'G. 성취수준'};
+    document.getElementById('sec-'+k).innerHTML = `
+      <div class="bg-white border border-gray-200 rounded-lg p-5">
+        <h2 class="text-lg font-bold mb-3">${titles[k]}</h2>
+        <div>${ITEMS[k].map(it => renderItem(it, f)).join('')}</div>
+      </div>`;
+  });
+
+  renderInlineSummary();
+}
+
+function renderTracking() {
+  // view-tracking 페이지 렌더링
+  // 누계 textarea 동기화
+  document.querySelectorAll('[data-cov]').forEach(el => {
+    const sem = el.getAttribute('data-cov');
+    const fromFile = state.files.find(f => f.meta.targetSemester === sem);
+    if (fromFile) {
+      const codes = (fromFile.units || []).reduce((acc, u) => acc.concat(u.codes||[]), []);
+      el.value = [...new Set(codes)].join(', ');
+      el.disabled = true;
+      el.classList.add('bg-blue-50');
+    } else {
+      el.value = state.coverage_overrides[sem] || '';
+      el.disabled = false;
+      el.classList.remove('bg-blue-50');
+    }
+  });
+
+  renderTrackingProgressBanner();
+  renderCombinedCoverage();
+}
+
+function renderTrackingProgressBanner() {
+  const banner = document.getElementById('tracking-progress-banner');
+  if (!banner) return;
+  const covMap = getCombinedCoverage();
+  const allCovered = new Set(Object.keys(covMap));
+  const total = MASTER_CODES.size;  // 51
+  const done = allCovered.size;
+  const pct = total > 0 ? Math.round(done/total*100) : 0;
+
+  // 영역별 통계
+  const areaStats = {};
+  Object.entries(HIERARCHY).forEach(([major, info]) => {
+    let t = 0, d = 0;
+    info.middles.forEach(mid => mid.subs.forEach(sub => sub.codes.forEach(c => {
+      t++; if (covMap[c]) d++;
+    })));
+    if (info.common) info.common.codes.forEach(c => { t++; if (covMap[c]) d++; });
+    areaStats[major] = {t, d};
+  });
+
+  banner.innerHTML = `
+    <div class="bg-gradient-to-r from-green-50 to-emerald-50 border border-green-200 rounded-lg p-4">
+      <div class="flex items-center justify-between mb-2">
+        <div class="text-sm font-semibold text-gray-800">전체 누적 충족도</div>
+        <div class="text-2xl font-bold text-green-700">${done}<span class="text-sm text-gray-500">/${total}</span> <span class="text-sm text-gray-500">(${pct}%)</span></div>
+      </div>
+      <div class="w-full bg-white rounded-full h-4 overflow-hidden border border-gray-200 mb-3">
+        <div class="bg-gradient-to-r from-green-500 to-emerald-500 h-4 transition-all" style="width:${pct}%"></div>
+      </div>
+      <div class="grid grid-cols-3 gap-3 text-xs">
+        ${Object.entries(areaStats).map(([area, s]) => {
+          const p = s.t > 0 ? Math.round(s.d/s.t*100) : 0;
+          return `
+            <div class="bg-white rounded p-2 border border-gray-200">
+              <div class="flex justify-between items-center mb-1">
+                <span class="font-semibold">${area}</span>
+                <span class="text-gray-600">${s.d}/${s.t} (${p}%)</span>
+              </div>
+              <div class="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
+                <div class="bg-blue-500 h-2" style="width:${p}%"></div>
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function switchFile(id) { state.currentFileId = id; renderDetail(); }
+
+function renderInlineSummary() {
+  const f = getCurrentFile();
+  if (!f) return;
+  const stats = getFileStats(f);
+  const total = Object.values(stats).reduce((a,b)=>a+b,0);
+
+  // 조치 필요 항목 (미반영, 보완)
+  const issues = Object.values(ITEMS).flat().filter(it => {
+    const r = f.autoResults[it.id];
+    return r && ['미반영','보완'].includes(r.status);
+  });
+
+  document.getElementById('sec-summary').innerHTML = `
+    <div class="bg-white border-2 border-green-500 rounded-lg p-5">
+      <h2 class="text-xl font-bold mb-1">▼ 종합 자동 판정 결과</h2>
+      <p class="text-sm text-gray-600 mb-4">체크리스트 ${total}개 항목 (E-3 제외) 자동 판정 결과입니다.</p>
+
+      <div class="grid grid-cols-5 gap-2 mb-5">
+        <div class="bg-green-50 p-3 text-center rounded"><div class="text-2xl font-bold text-green-700">${stats['충족']}<span class="text-sm text-gray-500">/3</span></div><div class="text-xs">충족</div></div>
+        <div class="bg-emerald-50 p-3 text-center rounded"><div class="text-2xl font-bold text-emerald-700">${stats['추정 충족']}<span class="text-sm text-gray-500">/27</span></div><div class="text-xs">추정 충족</div></div>
+        <div class="bg-yellow-50 p-3 text-center rounded"><div class="text-2xl font-bold text-yellow-700">${stats['보완']}</div><div class="text-xs">보완</div></div>
+        <div class="bg-red-50 p-3 text-center rounded"><div class="text-2xl font-bold text-red-700">${stats['미반영']}</div><div class="text-xs">미반영</div></div>
+        <div class="bg-gray-100 p-3 text-center rounded"><div class="text-2xl font-bold text-gray-700">${stats['N.A.']}</div><div class="text-xs">해당없음</div></div>
+      </div>
+
+      ${issues.length > 0 ? `
+        <h3 class="font-semibold mb-2 text-sm">📌 보완·미반영 항목 (${issues.length}개)</h3>
+        <div class="space-y-2 mb-5">
+          ${issues.map(it => {
+            const r = f.autoResults[it.id];
+            return `<div class="border-l-4 ${r.status==='미반영'?'border-red-500 bg-red-50':'border-yellow-500 bg-yellow-50'} p-3 rounded text-sm">
+              <div class="font-semibold">${it.id} ${statusBadge(r.status)} ${it.title}</div>
+              <div class="text-xs text-gray-600 mt-1"><strong>판정 근거:</strong> ${r.detail}</div>
+              <div class="text-xs text-gray-500 mt-1">출처: ${it.source}</div>
+            </div>`;
+          }).join('')}
+        </div>
+      ` : '<div class="text-sm text-gray-600 mb-5">보완·미반영 항목이 없습니다.</div>'}
+
+      <h3 class="font-semibold mb-2 text-sm">섹션별 요약</h3>
+      <table class="w-full text-xs border mb-5">
+        <thead class="bg-gray-100"><tr><th class="border px-2 py-1">섹션</th><th class="border px-2 py-1">항목</th><th class="border px-2 py-1">충족</th><th class="border px-2 py-1">추정</th><th class="border px-2 py-1">보완</th><th class="border px-2 py-1">미반영</th><th class="border px-2 py-1">해당없음</th></tr></thead>
+        <tbody>
+          ${['A','B','C','D','E','F','G'].map(k => {
+            const items = ITEMS[k];
+            const c = {'충족':0, '추정 충족':0, '보완':0, '미반영':0, 'N.A.':0};
+            items.forEach(it => { const r = f.autoResults[it.id]; if (r && c[r.status] !== undefined) c[r.status]++; });
+            return `<tr>
+              <td class="border px-2 py-1 font-semibold">${k}</td>
+              <td class="border px-2 py-1 text-center">${items.length}</td>
+              <td class="border px-2 py-1 text-center text-green-700">${c['충족']}</td>
+              <td class="border px-2 py-1 text-center text-emerald-700">${c['추정 충족']}</td>
+              <td class="border px-2 py-1 text-center text-yellow-700">${c['보완']}</td>
+              <td class="border px-2 py-1 text-center text-red-700">${c['미반영']}</td>
+              <td class="border px-2 py-1 text-center text-gray-700">${c['N.A.']}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+
+      <div class="flex justify-between items-center mt-6 pt-4 border-t border-gray-200">
+        <div class="text-xs text-gray-500">자동 검토 완료: ${new Date().toLocaleString('ko-KR')}</div>
+        <button onclick="goReportSingle()" class="px-4 py-2 text-sm bg-green-600 text-white rounded hover:bg-green-700">📄 PDF 보고서 (선택)</button>
+      </div>
+    </div>`;
+}
+
+//===========================================================
+// View 4: PDF 보고서
+//===========================================================
+let reportMode = 'single';
+function goReportSingle() { reportMode = 'single'; renderReport(); goView('view-report'); }
+function goReportCombined() { reportMode = 'combined'; renderReport(); goView('view-report'); }
+
+function renderReport() {
+  const today = new Date().toLocaleDateString('ko-KR');
+  document.getElementById('report-content').innerHTML = reportMode === 'single'
+    ? renderSingleReport(getCurrentFile(), today)
+    : renderCombinedReport(today);
+}
+
+function renderSingleReport(f, today) {
+  if (!f) return '<div>파일 없음</div>';
+  const stats = getFileStats(f);
+  const issues = Object.values(ITEMS).flat().filter(it => {
+    const r = f.autoResults[it.id]; return r && ['미반영','보완'].includes(r.status);
+  });
+  const m = f.meta;
+
+  const cover = `
+    <div class="report-page" style="min-height:700px">
+      <div class="text-center" style="padding-top:80px">
+        <div class="text-xs text-gray-500 mb-2">교수학습평가운영계획 자동 검토 보고서</div>
+        <h1 class="text-3xl font-bold mb-3">${m.school || '___'}</h1>
+        <h2 class="text-xl mb-10">${m.schoolYear||'____'}학년도 ${m.semester||'_'}학기 ${m.grade||'_'}학년 (${m.classes||''})</h2>
+        <div class="inline-block text-left bg-gray-50 p-6 rounded text-sm">
+          <div class="mb-2"><strong>지도교사:</strong> ${m.teachers||'-'}</div>
+          <div class="mb-2"><strong>검토 기준:</strong> 체크리스트 30개 항목 자동 판정 (E-3 제외)</div>
+          <div class="mb-2"><strong>검토일:</strong> ${today}</div>
+          <div class="mt-3 pt-3 border-t border-gray-300 text-xs text-gray-500">제작 · 인천공항중 교사 김두한</div>
+        </div>
+      </div>
+    </div>`;
+
+  const summary = `
+    <div class="report-page">
+      <h2 class="text-xl font-bold mb-4 border-b pb-2">① 종합 결과</h2>
+      <div class="grid grid-cols-5 gap-2 mb-5">
+        <div class="bg-green-50 p-3 text-center rounded"><div class="text-2xl font-bold text-green-700">${stats['충족']}</div><div class="text-xs">충족</div></div>
+        <div class="bg-emerald-50 p-3 text-center rounded"><div class="text-2xl font-bold text-emerald-700">${stats['추정 충족']}</div><div class="text-xs">추정 충족</div></div>
+        <div class="bg-yellow-50 p-3 text-center rounded"><div class="text-2xl font-bold text-yellow-700">${stats['보완']}</div><div class="text-xs">보완</div></div>
+        <div class="bg-red-50 p-3 text-center rounded"><div class="text-2xl font-bold text-red-700">${stats['미반영']}</div><div class="text-xs">미반영</div></div>
+        <div class="bg-gray-100 p-3 text-center rounded"><div class="text-2xl font-bold text-gray-700">${stats['N.A.']}</div><div class="text-xs">해당없음</div></div>
+      </div>
+    </div>`;
+
+  const issuesPage = issues.length === 0 ? '' : `
+    <div class="report-page">
+      <h2 class="text-xl font-bold mb-4 border-b pb-2">② 보완·미반영 항목 (${issues.length}개)</h2>
+      <div class="space-y-3">
+        ${issues.map(it => { const r = f.autoResults[it.id];
+          return `<div class="border-l-4 ${r.status==='미반영'?'border-red-500 bg-red-50':'border-yellow-500 bg-yellow-50'} p-3 rounded">
+            <div class="font-semibold text-sm">${it.id} [${r.status}] ${it.title}</div>
+            <div class="text-xs text-gray-600 mt-1">판정 근거: ${r.detail}</div>
+            <div class="text-xs text-gray-500 mt-1">근거: ${it.source}</div>
+          </div>`;}).join('')}
+      </div>
+    </div>`;
+
+  const detailPages = ['A','B','C','D','E','F','G'].map(k => {
+    const titles = {A:'A. 양식 기본 정보', B:'B. 단원·성취기준', C:'C. 평가 방법·반영비율', D:'D. 평가 유의사항', E:'E. 영역별 세부 기준', F:'F. 미평가·결시자·결과 활용', G:'G. 성취수준'};
+    return `
+      <div class="report-page">
+        <h2 class="text-xl font-bold mb-3 border-b pb-2">③ ${titles[k]}</h2>
+        <table class="w-full text-xs border">
+          <thead class="bg-gray-100"><tr><th class="border px-2 py-1 w-12">#</th><th class="border px-2 py-1">항목</th><th class="border px-2 py-1 w-20">결과</th><th class="border px-2 py-1">판정 근거</th></tr></thead>
+          <tbody>
+            ${ITEMS[k].map(it => { const r = f.autoResults[it.id];
+              const bg = r.status === '충족' ? 'bg-green-50' : r.status === '추정 충족' ? 'bg-emerald-50' : r.status === '보완' ? 'bg-yellow-50' : r.status === '미반영' ? 'bg-red-50' : 'bg-gray-50';
+              return `<tr class="${bg}"><td class="border px-2 py-1 align-top font-semibold">${it.id}</td><td class="border px-2 py-1 align-top">${it.title}<div class="text-[10px] text-gray-500 mt-0.5">출처: ${it.source}</div></td><td class="border px-2 py-1 align-top text-center">${r.status}</td><td class="border px-2 py-1 align-top text-gray-700">${r.detail}</td></tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>`;
+  }).join('');
+
+  return cover + summary + issuesPage + detailPages;
+}
+
+function renderCombinedReport(today) {
+  const covMap = getCombinedCoverage();
+  const allCovered = new Set(Object.keys(covMap));
+  const missing = [...MASTER_CODES].filter(c => !allCovered.has(c));
+
+  const cover = `
+    <div class="report-page" style="min-height:700px">
+      <div class="text-center" style="padding-top:80px">
+        <div class="text-xs text-gray-500 mb-2">교수학습평가운영계획 종합 자동 검토</div>
+        <h1 class="text-3xl font-bold mb-3">${state.files[0]?.meta.school || '체육과'} 종합 검토</h1>
+        <h2 class="text-xl mb-10">${state.files.length}개 학기 합산</h2>
+        <div class="inline-block text-left bg-gray-50 p-6 rounded text-sm">
+          <div class="mb-2"><strong>검토일:</strong> ${today}</div>
+          <div class="mt-3 pt-3 border-t border-gray-300 text-xs text-gray-500">제작 · 인천공항중 교사 김두한</div>
+        </div>
+      </div>
+    </div>`;
+
+  const v4Page = `
+    <div class="report-page">
+      <h2 class="text-xl font-bold mb-3 border-b pb-2">① 체크리스트 자동 판정 현황 (파일별)</h2>
+      <table class="w-full text-xs border-collapse mb-4">
+        <thead class="bg-gray-100">
+          <tr><th class="border px-2 py-1">파일</th><th class="border px-2 py-1">학년-학기</th><th class="border px-2 py-1">충족</th><th class="border px-2 py-1">추정</th><th class="border px-2 py-1">보완</th><th class="border px-2 py-1">미반영</th><th class="border px-2 py-1">해당없음</th></tr>
+        </thead>
+        <tbody>
+          ${state.files.map(f => { const s = getFileStats(f);
+            return `<tr><td class="border px-2 py-1">${f.meta.school || '-'} ${f.fileName.substring(0,16)}</td><td class="border px-2 py-1 text-center">${f.meta.targetSemester || '-'}</td><td class="border px-2 py-1 text-center">${s['충족']}</td><td class="border px-2 py-1 text-center">${s['추정 충족']}</td><td class="border px-2 py-1 text-center">${s['보완']}</td><td class="border px-2 py-1 text-center">${s['미반영']}</td><td class="border px-2 py-1 text-center">${s['N.A.']}</td></tr>`;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  // 코드 → 요지 매핑
+  const codeSummary = {};
+  Object.values(MASTER).flat().forEach(([c, s]) => codeSummary[c] = s);
+
+  const coveragePage = `
+    <div class="report-page">
+      <h2 class="text-xl font-bold mb-3 border-b pb-2">② 6학기 누계 51개 성취기준 추적 (대·중·소영역)</h2>
+      <div class="bg-${missing.length===0&&allCovered.size>0?'green':'yellow'}-50 p-3 rounded text-sm mb-4">
+        ${allCovered.size===0 ? '입력된 자료가 없습니다.' :
+          missing.length===0 ? '✓ 51개 모두 다뤄짐' :
+          `누계: <strong>${allCovered.size}/51</strong>개. 미도달 <strong>${missing.length}개</strong>: ${missing.join(', ')}`}
+      </div>
+      <table class="w-full text-xs border mb-2">
+        <thead class="bg-gray-100">
+          <tr>
+            <th class="border px-2 py-1 w-16">대영역</th>
+            <th class="border px-2 py-1 w-20">중영역</th>
+            <th class="border px-2 py-1 w-24">소영역</th>
+            <th class="border px-2 py-1 w-20">코드</th>
+            <th class="border px-2 py-1">성취기준 요지</th>
+            <th class="border px-2 py-1 w-24">다룬 학기</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${Object.entries(HIERARCHY).map(([major, info]) => {
+            const rows = [];
+            // 중영역·소영역 코드
+            let majorTotal = 0;
+            info.middles.forEach(mid => mid.subs.forEach(sub => majorTotal += sub.codes.length));
+            if (info.common) majorTotal += info.common.codes.length;
+
+            let majorRowAdded = false;
+            info.middles.forEach(mid => {
+              let midRowAdded = false;
+              let midTotal = mid.subs.reduce((a,s)=>a+s.codes.length, 0);
+              mid.subs.forEach(sub => {
+                sub.codes.forEach((c, idx) => {
+                  const cov = covMap[c];
+                  const cls = cov ? 'bg-green-50' : '';
+                  rows.push(`<tr class="${cls}">
+                    ${!majorRowAdded ? `<td class="border px-2 py-1 align-top font-bold" rowspan="${majorTotal}">${major}</td>` : ''}
+                    ${!midRowAdded ? `<td class="border px-2 py-1 align-top font-semibold" rowspan="${midTotal}">${mid.name === '표현 유형' ? '-' : mid.name}</td>` : ''}
+                    ${idx === 0 ? `<td class="border px-2 py-1 align-top" rowspan="${sub.codes.length}">${sub.name}</td>` : ''}
+                    <td class="border px-2 py-1 font-mono">${c}</td>
+                    <td class="border px-2 py-1">${codeSummary[c] || ''}</td>
+                    <td class="border px-2 py-1 text-center">${cov?cov.join(', '):'<span class="text-red-600">미도달</span>'}</td>
+                  </tr>`);
+                  majorRowAdded = true;
+                  midRowAdded = true;
+                });
+              });
+            });
+            if (info.common) {
+              info.common.codes.forEach((c, idx) => {
+                const cov = covMap[c];
+                const cls = cov ? 'bg-green-50' : '';
+                rows.push(`<tr class="${cls}">
+                  ${idx === 0 ? `<td class="border px-2 py-1 align-top font-semibold text-amber-700" rowspan="${info.common.codes.length}">공통</td>
+                                  <td class="border px-2 py-1 align-top" rowspan="${info.common.codes.length}">${info.common.name}</td>` : ''}
+                  <td class="border px-2 py-1 font-mono">${c}</td>
+                  <td class="border px-2 py-1">${codeSummary[c] || ''}</td>
+                  <td class="border px-2 py-1 text-center">${cov?cov.join(', '):'<span class="text-red-600">미도달</span>'}</td>
+                </tr>`);
+              });
+            }
+            return rows.join('');
+          }).join('')}
+        </tbody>
+      </table>
+    </div>`;
+
+  return cover + v4Page + coveragePage;
+}
+
+function downloadPDF() {
+  const el = document.getElementById('report-content');
+  const f = getCurrentFile();
+  const filenameBase = reportMode==='single'
+    ? `자동검토_${f?.meta.school||''}_${f?.meta.schoolYear||''}_${f?.meta.semester||''}학기_${f?.meta.grade||''}학년`
+    : `자동검토_합산_${state.files.length}개학기`;
+  html2pdf().set({
+    margin: [10,10,10,10],
+    filename: filenameBase.replace(/__+/g,'_') + '.pdf',
+    image: {type:'jpeg', quality:0.98},
+    html2canvas: {scale: 2, useCORS: true},
+    jsPDF: {unit:'mm', format:'a4', orientation:'portrait'},
+    pagebreak: {mode:['css','legacy']}
+  }).from(el).save();
+}
+
+//===========================================================
+// JSON
+//===========================================================
+function exportJSON() {
+  const slim = {...state, queue: undefined};
+  const blob = new Blob([JSON.stringify(slim, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `자동검토_${new Date().toISOString().slice(0,10)}_${state.files.length}개파일.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+goView('view-upload');
+renderQueue();
+</script>
+</body>
+</html>
